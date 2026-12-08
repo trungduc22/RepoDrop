@@ -1,0 +1,201 @@
+using RepoDrop.Core.Models;
+using RepoDrop.Core.Network;
+using RepoDrop.Core.Server;
+using RepoDrop.Core.Workspace;
+
+namespace RepoDrop.App.Services;
+
+/// <summary>
+/// Bridges RepoWorkspace, AptHttpServer, and external CLI edits for the WinUI 3 shell.
+/// </summary>
+public sealed class RepoServerController : IAsyncDisposable
+{
+    private RepoWorkspace workspace;
+    private AptHttpServer server;
+    private FileSystemWatcher? watcher;
+    private CancellationTokenSource? debounceCts;
+
+    public string RepoPath => workspace.RootPath;
+    public bool IsRunning => server.IsRunning;
+    public int BoundPort => server.BoundPort;
+    public string LanIp { get; private set; }
+    public string ActiveBaseUrl => server.IsRunning
+        ? $"http://{server.LanIp}:{server.BoundPort}"
+        : $"http://{LanIp}:{LoadManifest().Config.Port}";
+    public string ActiveLanUrl => ActiveBaseUrl + "/";
+    public string ActiveSileoUrl => $"sileo://source/{ActiveLanUrl}";
+
+    public event EventHandler? StateChanged;
+
+    public RepoServerController(string initialRepoPath)
+    {
+        LanIp = NetworkDiscovery.GetPreferredLanIp();
+        workspace = new RepoWorkspace(initialRepoPath);
+        if (!File.Exists(workspace.ManifestPath))
+            workspace.Initialize(baseUrl: ActiveBaseUrl);
+        server = new AptHttpServer(workspace);
+        StartWatcher();
+    }
+
+    public RepoManifest LoadManifest()
+    {
+        if (!File.Exists(workspace.ManifestPath))
+            return workspace.Initialize(baseUrl: ActiveBaseUrl);
+        return workspace.Load();
+    }
+
+    public async Task SwitchRepositoryAsync(string newRepoPath)
+    {
+        bool wasRunning = server.IsRunning;
+        await StopServerAsync().ConfigureAwait(false);
+        StopWatcher();
+
+        workspace = new RepoWorkspace(newRepoPath);
+        if (!File.Exists(workspace.ManifestPath))
+            workspace.Initialize(baseUrl: $"http://{LanIp}:8088");
+        RepoWorkspace.SaveDefaultRepoPath(workspace.RootPath);
+
+        server = new AptHttpServer(workspace);
+        StartWatcher();
+
+        if (wasRunning)
+            await StartServerAsync().ConfigureAwait(false);
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task StartServerAsync()
+    {
+        LanIp = NetworkDiscovery.GetPreferredLanIp();
+        await server.StartAsync().ConfigureAwait(false);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task StopServerAsync()
+    {
+        await server.StopAsync().ConfigureAwait(false);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task ToggleServerAsync()
+    {
+        if (IsRunning)
+            await StopServerAsync().ConfigureAwait(false);
+        else
+            await StartServerAsync().ConfigureAwait(false);
+    }
+
+    public IReadOnlyList<AddDebResult> AddPaths(IEnumerable<string> paths)
+    {
+        var added = new List<AddDebResult>();
+        string baseUrl = ActiveBaseUrl;
+
+        foreach (string p in paths)
+        {
+            if (Directory.Exists(p))
+            {
+                added.AddRange(workspace.AddDirectory(p, enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
+            }
+            else if (File.Exists(p) && Path.GetExtension(p).Equals(".deb", StringComparison.OrdinalIgnoreCase))
+            {
+                added.Add(workspace.AddDeb(p, enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
+            }
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return added;
+    }
+
+    public void SetPackageEnabled(string fileName, bool enabled)
+    {
+        workspace.SetEnabled(fileName, enabled, ActiveBaseUrl);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RemovePackage(string fileName)
+    {
+        workspace.Remove(fileName, ActiveBaseUrl);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task UpdateRepoConfigAsync(string label, int port)
+    {
+        bool restartNeeded = IsRunning && LoadManifest().Config.Port != port;
+        workspace.UpdateConfig(cfg =>
+        {
+            if (!string.IsNullOrWhiteSpace(label))
+            {
+                cfg.Origin = label.Trim();
+                cfg.Label = label.Trim();
+            }
+            if (port is > 0 and <= 65535)
+                cfg.Port = port;
+        }, ActiveBaseUrl);
+
+        if (restartNeeded)
+        {
+            await server.StopAsync().ConfigureAwait(false);
+            await server.StartAsync().ConfigureAwait(false);
+        }
+
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void StartWatcher()
+    {
+        try
+        {
+            Directory.CreateDirectory(workspace.RootPath);
+            watcher = new FileSystemWatcher(workspace.RootPath, "repo.json")
+            {
+                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.CreationTime | NotifyFilters.FileName,
+                EnableRaisingEvents = true
+            };
+            watcher.Changed += OnRepoFileChanged;
+            watcher.Created += OnRepoFileChanged;
+        }
+        catch
+        {
+        }
+    }
+
+    private void StopWatcher()
+    {
+        if (watcher is not null)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Changed -= OnRepoFileChanged;
+            watcher.Created -= OnRepoFileChanged;
+            watcher.Dispose();
+            watcher = null;
+        }
+    }
+
+    private void OnRepoFileChanged(object sender, FileSystemEventArgs e)
+    {
+        debounceCts?.Cancel();
+        debounceCts?.Dispose();
+        debounceCts = new CancellationTokenSource();
+        var token = debounceCts.Token;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(250, token).ConfigureAwait(false);
+                StateChanged?.Invoke(this, EventArgs.Empty);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }, token);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        debounceCts?.Cancel();
+        debounceCts?.Dispose();
+        StopWatcher();
+        await server.DisposeAsync().ConfigureAwait(false);
+    }
+}

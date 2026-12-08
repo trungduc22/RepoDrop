@@ -1,0 +1,21 @@
+<Window
+    x:Class="RepoDrop.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:shell="using:NativeShellKit.WinUI.Shell"
+    Title="RepoDrop">
+    <Grid>
+        <shell:NativeShellFrame
+            x:Name="ShellFrame"
+            AppTitle="RepoDrop"
+            Mode="Dashboard"
+            TitleBarMode="AlwaysIntegrated"
+            UsePageOwnedPadding="True"
+            ShowBackButton="False"
+            ShowThemeToggle="False"
+            UseSlimNavigationRail="True"
+            ShowRouteTitleInTitleBar="False"
+            CompactBreakpointWidth="640"
+            WideBreakpointWidth="960" />
+    </Grid>
+</Window>

@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <WindowsSdkPackageVersion>10.0.19041.87</WindowsSdkPackageVersion>
+    <TargetPlatformMinVersion>10.0.19041.0</TargetPlatformMinVersion>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWinUI>true</UseWinUI>
+    <EnabledXamlOptionalChanges>OptimizeApplyStyles</EnabledXamlOptionalChanges>
+    <WindowsAppSdkAutoInitialize>false</WindowsAppSdkAutoInitialize>
+    <WindowsAppSDKBootstrapAutoInitializeOptions_None>true</WindowsAppSDKBootstrapAutoInitializeOptions_None>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>false</WindowsAppSDKSelfContained>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <AssemblyName>RepoDrop.App</AssemblyName>
+    <RootNamespace>RepoDrop.App</RootNamespace>
+    <Version>1.0.0</Version>
+    <ApplicationIcon>Assets/repodrop.ico</ApplicationIcon>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Update="Assets/repodrop.ico" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\RepoDrop.Core\RepoDrop.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" />
+    <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" />
+    <PackageReference Include="NativeShellKit.UI" ExcludeAssets="buildTransitive" GeneratePathProperty="true" />
+    <PackageReference Include="Net.Codecrete.QrCodeGenerator" />
+  </ItemGroup>
+
+  <Target Name="CopyShellResourcesToBuild" AfterTargets="Build">
+    <ItemGroup>
+      <_ShellXbf Include="$(PkgNativeShellKit_UI)/lib/net10.0-windows10.0.19041/NativeShellKit.UI/**/*.xbf" />
+      <_ShellPri Include="$(PkgNativeShellKit_UI)/lib/net10.0-windows10.0.19041/NativeShellKit.UI.pri" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ShellXbf)" DestinationFiles="@(_ShellXbf->'$(OutDir)NativeShellKit.UI/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_ShellPri)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="CopyWinUiAppResourcesToPublish" AfterTargets="Publish">
+    <ItemGroup>
+      <_AppXbf Include="$(OutDir)**/*.xbf" Exclude="$(OutDir)publish/**/*" />
+      <_AppPri Include="$(OutDir)$(AssemblyName).pri;$(OutDir)NativeShellKit.UI.pri" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_AppXbf)" DestinationFiles="@(_AppXbf->'$(PublishDir)%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_AppPri)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>
