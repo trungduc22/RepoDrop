@@ -43,7 +43,8 @@ public sealed partial class RepoPage : Page
         InitializeComponent();
 
         OpenFolderBtn.Content = BuildIconLabel("folder", "Mở thư mục");
-        BrowseDebBtn.Content = BuildIconLabel("add", "Chọn tệp .deb");
+        AddDriveIpaBtn.Content = BuildIconLabel("link", "IPA từ Drive");
+        BrowseDebBtn.Content = BuildIconLabel("add", "Chọn .deb / .ipa");
         DropIconHost.Background = ResBrush("NskAccentSubtleBrush");
         DropIconHost.Child = NskIcon.Create("arrow_download", filled: true);
 
@@ -208,9 +209,15 @@ public sealed partial class RepoPage : Page
             Opacity = entry.Enabled ? 1.0 : 0.65
         };
 
+        string kindLabel = entry.SourceKind switch
+        {
+            "hot-ipa" => " · Drive Cài nóng",
+            "ipa" => " · IPA",
+            _ => ""
+        };
         var metaText = new TextBlock
         {
-            Text = $"v{entry.Version}  ·  {archLabel}  ·  {AptMetadataBuilder.FormatSize(entry.Size)}",
+            Text = $"v{entry.Version}  ·  {archLabel}  ·  {AptMetadataBuilder.FormatSize(entry.Size)}{kindLabel}",
             Style = (Style)Application.Current.Resources["SettingsDescriptionStyle"]
         };
 
@@ -360,10 +367,74 @@ public sealed partial class RepoPage : Page
         Process.Start(new ProcessStartInfo("explorer.exe", $"\"{controller.RepoPath}\"") { UseShellExecute = true });
     }
 
+    private async void OnAddDriveIpaClick(object sender, RoutedEventArgs e)
+    {
+        var urlBox = new TextBox
+        {
+            Header = "Link Google Drive hoặc URL tệp .ipa",
+            PlaceholderText = "https://drive.google.com/file/d/.../view",
+            TextWrapping = TextWrapping.Wrap
+        };
+        var nameBox = new TextBox
+        {
+            Header = "Tên hiển thị (để trống để tự nhận)",
+            PlaceholderText = "Ví dụ: Filza IPA hoặc BackThread"
+        };
+        var versionBox = new TextBox
+        {
+            Header = "Phiên bản",
+            Text = "1.0"
+        };
+
+        var panel = new StackPanel { Spacing = 10, MinWidth = 400 };
+        panel.Children.Add(urlBox);
+        panel.Children.Add(nameBox);
+        panel.Children.Add(versionBox);
+        panel.Children.Add(new TextBlock
+        {
+            Text = "iPhone sẽ tự tải & cài .ipa qua máy chủ cục bộ RepoDrop khi bạn nhấn Cài đặt trong Cydia / Sileo (cần bật quyền chia sẻ công khai trên Drive).",
+            Style = (Style)Application.Current.Resources["SettingsDescriptionStyle"]
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = "Thêm IPA cài nóng từ Google Drive",
+            Content = panel,
+            PrimaryButtonText = "Thêm vào kho",
+            CloseButtonText = "Hủy",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = XamlRoot
+        };
+
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary)
+            return;
+
+        string url = urlBox.Text.Trim();
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            ShowInfo(InfoBarSeverity.Warning, "Thiếu đường dẫn", "Vui lòng nhập link Google Drive hoặc URL .ipa.");
+            return;
+        }
+
+        try
+        {
+            var res = await controller.AddHotIpaAsync(
+                remoteUrl: url,
+                name: string.IsNullOrWhiteSpace(nameBox.Text) ? null : nameBox.Text.Trim(),
+                version: string.IsNullOrWhiteSpace(versionBox.Text) ? "1.0" : versionBox.Text.Trim());
+            ShowInfo(InfoBarSeverity.Success, "Đã thêm IPA cài nóng", $"{res.Entry.Name} (v{res.Entry.Version}) sẵn sàng tải trên iPhone.");
+        }
+        catch (Exception ex)
+        {
+            ShowInfo(InfoBarSeverity.Error, "Không thể thêm liên kết Drive", ex.Message);
+        }
+    }
+
     private async void OnBrowseDebClick(object sender, RoutedEventArgs e)
     {
         var picker = new FileOpenPicker();
         picker.FileTypeFilter.Add(".deb");
+        picker.FileTypeFilter.Add(".ipa");
         InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(window));
 
         var files = await picker.PickMultipleFilesAsync();
@@ -413,7 +484,7 @@ public sealed partial class RepoPage : Page
             var added = controller.AddPaths(paths);
             if (added.Count == 0)
             {
-                ShowInfo(InfoBarSeverity.Warning, "Không tìm thấy tệp .deb", "Hãy chọn hoặc kéo thả tệp có đuôi .deb hợp lệ.");
+                ShowInfo(InfoBarSeverity.Warning, "Không tìm thấy tệp .deb hoặc .ipa", "Hãy chọn hoặc kéo thả tệp có đuôi .deb hoặc .ipa hợp lệ.");
                 return;
             }
 

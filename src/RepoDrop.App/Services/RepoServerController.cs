@@ -96,14 +96,46 @@ public sealed class RepoServerController : IAsyncDisposable
             {
                 added.AddRange(workspace.AddDirectory(p, enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
             }
-            else if (File.Exists(p) && Path.GetExtension(p).Equals(".deb", StringComparison.OrdinalIgnoreCase))
+            else if (File.Exists(p))
             {
-                added.Add(workspace.AddDeb(p, enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
+                string ext = Path.GetExtension(p);
+                if (ext.Equals(".deb", StringComparison.OrdinalIgnoreCase))
+                    added.Add(workspace.AddDeb(p, enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
+                else if (ext.Equals(".ipa", StringComparison.OrdinalIgnoreCase))
+                    added.Add(workspace.AddIpa(p, "iphoneos-arm", enabled: true, replaceSamePackage: false, baseUrl: baseUrl));
             }
         }
 
         StateChanged?.Invoke(this, EventArgs.Empty);
         return added;
+    }
+
+    public async Task<AddDebResult> AddHotIpaAsync(
+        string remoteUrl,
+        string? name = null,
+        string? packageId = null,
+        string? version = null,
+        string architecture = "iphoneos-arm",
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            string? probed = await RepoDrop.Core.Ipa.GoogleDriveUrlHelper.TryProbeSuggestedFileNameAsync(remoteUrl, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(probed))
+                name = Path.GetFileNameWithoutExtension(probed);
+        }
+
+        var result = workspace.AddHotIpa(
+            remoteUrl: remoteUrl,
+            displayName: name,
+            packageId: packageId,
+            version: version,
+            architecture: architecture,
+            enabled: true,
+            replaceSamePackage: true,
+            baseUrl: ActiveBaseUrl);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return result;
     }
 
     public void SetPackageEnabled(string fileName, bool enabled)

@@ -41,6 +41,11 @@ public sealed class RepoPackageEntry
     public string Sha256 { get; set; } = "";
     public bool Enabled { get; set; } = true;
     public DateTimeOffset AddedUtc { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>deb | ipa | hot-ipa</summary>
+    public string SourceKind { get; set; } = "deb";
+    public string? RemoteUrl { get; set; }
+    public string? LocalIpaFileName { get; set; }
+    public string? AppFolderName { get; set; }
     public Dictionary<string, string>? ExtraFields { get; set; }
 }
 
@@ -62,6 +67,19 @@ public sealed class DebControlMetadata
     public string Sha1 { get; set; } = "";
     public string Sha256 { get; set; } = "";
     public Dictionary<string, string> ExtraFields { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class IpaMetadata
+{
+    public string FileName { get; set; } = "";
+    public string BundleId { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string Version { get; set; } = "1.0";
+    public string MinimumOSVersion { get; set; } = "12.0";
+    public string ExecutableName { get; set; } = "";
+    public string AppFolderName { get; set; } = "";
+    public long Size { get; set; }
+    public string Sha256 { get; set; } = "";
 }
 
 public sealed class WorkspacePointer
@@ -118,6 +136,7 @@ public sealed record HttpAccessLog(
 [JsonSerializable(typeof(RepoPackageEntry))]
 [JsonSerializable(typeof(List<RepoPackageEntry>))]
 [JsonSerializable(typeof(DebControlMetadata))]
+[JsonSerializable(typeof(IpaMetadata))]
 [JsonSerializable(typeof(WorkspacePointer))]
 [JsonSerializable(typeof(SileoDepictionDocument))]
 public sealed partial class RepoJsonContext : JsonSerializerContext

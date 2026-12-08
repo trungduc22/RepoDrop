@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using RepoDrop.Core.Apt;
 using RepoDrop.Core.Deb;
+using RepoDrop.Core.Ipa;
 using RepoDrop.Core.Models;
 using RepoDrop.Core.Network;
 using RepoDrop.Core.Server;
@@ -13,7 +14,7 @@ namespace RepoDrop.Cli;
 
 public static class CliRunner
 {
-    public const string VersionText = "RepoDrop CLI 1.0.0";
+    public const string VersionText = "RepoDrop CLI 1.1.0";
 
     public static async Task<int> ExecuteAsync(
         string[] args,
@@ -78,7 +79,8 @@ public static class CliRunner
             return command switch
             {
                 "init" => HandleInit(cmdArgs, repoOverride, stdout),
-                "add" => HandleAdd(cmdArgs, repoOverride, stdout, stderr),
+                "add" => await HandleAddAsync(cmdArgs, repoOverride, stdout, stderr, ct).ConfigureAwait(false),
+                "add-drive" => await HandleAddDriveAsync(cmdArgs, repoOverride, stdout, stderr, ct).ConfigureAwait(false),
                 "remove" or "rm" => HandleRemove(cmdArgs, repoOverride, stdout, stderr),
                 "list" or "ls" => HandleList(cmdArgs, repoOverride, stdout),
                 "enable" => HandleSetEnabled(cmdArgs, repoOverride, enabled: true, stdout, stderr),
@@ -152,22 +154,25 @@ public static class CliRunner
         return 0;
     }
 
-    private static int HandleAdd(string[] args, string? repoOverride, TextWriter stdout, TextWriter stderr)
+    private static async Task<int> HandleAddAsync(string[] args, string? repoOverride, TextWriter stdout, TextWriter stderr, CancellationToken ct)
     {
         bool disabled = false;
         bool replace = false;
+        string arch = "iphoneos-arm";
         var inputs = new List<string>();
 
-        foreach (string a in args)
+        for (int i = 0; i < args.Length; i++)
         {
+            string a = args[i];
             if (a == "--disabled") disabled = true;
             else if (a == "--replace") replace = true;
+            else if (a == "--arch" && i + 1 < args.Length) arch = args[++i];
             else inputs.Add(a);
         }
 
         if (inputs.Count == 0)
         {
-            stderr.WriteLine("Usage: repodrop add <file.deb|folder ...> [--disabled] [--replace]");
+            await stderr.WriteLineAsync("Usage: repodrop add <file.deb|file.ipa|folder|drive-url ...> [--disabled] [--replace] [--arch <arch>]").ConfigureAwait(false);
             return 2;
         }
 
@@ -176,34 +181,98 @@ public static class CliRunner
 
         foreach (string input in inputs)
         {
-            if (Directory.Exists(input))
+            if (input.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                input.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                string? guessedName = await GoogleDriveUrlHelper.TryProbeSuggestedFileNameAsync(input, ct).ConfigureAwait(false);
+                if (!string.IsNullOrWhiteSpace(guessedName))
+                    guessedName = Path.GetFileNameWithoutExtension(guessedName);
+                var item = ws.AddHotIpa(input, displayName: guessedName, architecture: arch, enabled: !disabled, replaceSamePackage: replace);
+                count++;
+                await stdout.WriteLineAsync($"+ [DRIVE] {item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]").ConfigureAwait(false);
+            }
+            else if (Directory.Exists(input))
             {
                 var added = ws.AddDirectory(input, enabled: !disabled, replaceSamePackage: replace);
                 foreach (var item in added)
                 {
                     count++;
-                    stdout.WriteLine($"+ {item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]");
+                    string tag = item.Entry.SourceKind == "ipa" ? "[IPA] " : "";
+                    await stdout.WriteLineAsync($"+ {tag}{item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]").ConfigureAwait(false);
                 }
             }
             else if (File.Exists(input))
             {
-                var item = ws.AddDeb(input, enabled: !disabled, replaceSamePackage: replace);
+                bool isIpa = Path.GetExtension(input).Equals(".ipa", StringComparison.OrdinalIgnoreCase);
+                var item = isIpa
+                    ? ws.AddIpa(input, architecture: arch, enabled: !disabled, replaceSamePackage: replace)
+                    : ws.AddDeb(input, enabled: !disabled, replaceSamePackage: replace);
                 count++;
-                stdout.WriteLine($"+ {item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]");
+                string tag = isIpa ? "[IPA] " : "";
+                await stdout.WriteLineAsync($"+ {tag}{item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]").ConfigureAwait(false);
             }
             else
             {
-                stderr.WriteLine($"Warning: Path not found: {input}");
+                await stderr.WriteLineAsync($"Warning: Path not found: {input}").ConfigureAwait(false);
             }
         }
 
         if (count == 0)
         {
-            stderr.WriteLine("No .deb files were added.");
+            await stderr.WriteLineAsync("No .deb, .ipa, or URL items were added.").ConfigureAwait(false);
             return 1;
         }
 
-        stdout.WriteLine($"Updated APT metadata ({count} package(s) processed).");
+        await stdout.WriteLineAsync($"Updated APT metadata ({count} package(s) processed).").ConfigureAwait(false);
+        return 0;
+    }
+
+    private static async Task<int> HandleAddDriveAsync(string[] args, string? repoOverride, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    {
+        string? url = null;
+        string? name = null;
+        string? pkgId = null;
+        string? ver = null;
+        string arch = "iphoneos-arm";
+        string? desc = null;
+        bool disabled = false;
+        bool replace = false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--name" when i + 1 < args.Length: name = args[++i]; break;
+                case "--id" or "--package" when i + 1 < args.Length: pkgId = args[++i]; break;
+                case "--ver" or "--version" when i + 1 < args.Length: ver = args[++i]; break;
+                case "--arch" when i + 1 < args.Length: arch = args[++i]; break;
+                case "--desc" or "--description" when i + 1 < args.Length: desc = args[++i]; break;
+                case "--disabled": disabled = true; break;
+                case "--replace": replace = true; break;
+                default:
+                    if (!args[i].StartsWith('-') && url is null)
+                        url = args[i];
+                    break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            await stderr.WriteLineAsync("Usage: repodrop add-drive <drive-or-ipa-url> [--name <name>] [--id <bundleId>] [--ver <version>] [--arch <arch>] [--desc <text>] [--disabled] [--replace]").ConfigureAwait(false);
+            return 2;
+        }
+
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            string? probed = await GoogleDriveUrlHelper.TryProbeSuggestedFileNameAsync(url, ct).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(probed))
+                name = Path.GetFileNameWithoutExtension(probed);
+        }
+
+        var ws = OpenWorkspace(repoOverride, createIfMissing: true);
+        var item = ws.AddHotIpa(url, name, pkgId, ver, arch, desc, enabled: !disabled, replaceSamePackage: replace);
+        await stdout.WriteLineAsync($"+ [DRIVE CÀI NÓNG] {item.Entry.Name} ({item.Entry.Package} v{item.Entry.Version}, {item.Entry.Architecture}) [{(item.Entry.Enabled ? "ON" : "OFF")}]").ConfigureAwait(false);
+        await stdout.WriteLineAsync($"Remote source: {item.Entry.RemoteUrl}").ConfigureAwait(false);
         return 0;
     }
 
@@ -259,11 +328,17 @@ public static class CliRunner
             return 0;
         }
 
-        stdout.WriteLine($"{"STATE",-6} {"PACKAGE",-30} {"VERSION",-10} {"ARCH",-16} {"SIZE",-10} {"NAME"}");
+        stdout.WriteLine($"{"STATE",-6} {"TYPE",-6} {"PACKAGE",-28} {"VERSION",-10} {"ARCH",-16} {"SIZE",-10} {"NAME"}");
         foreach (var p in filtered)
         {
             string state = p.Enabled ? "ON" : "OFF";
-            stdout.WriteLine($"{state,-6} {Truncate(p.Package, 30),-30} {Truncate(p.Version, 10),-10} {Truncate(p.Architecture, 16),-16} {AptMetadataBuilder.FormatSize(p.Size),-10} {p.Name}");
+            string kind = p.SourceKind switch
+            {
+                "hot-ipa" => "DRIVE",
+                "ipa" => "IPA",
+                _ => "DEB"
+            };
+            stdout.WriteLine($"{state,-6} {kind,-6} {Truncate(p.Package, 28),-28} {Truncate(p.Version, 10),-10} {Truncate(p.Architecture, 16),-16} {AptMetadataBuilder.FormatSize(p.Size),-10} {p.Name}");
         }
 
         return 0;
@@ -298,8 +373,26 @@ public static class CliRunner
         string? file = args.FirstOrDefault(a => !a.StartsWith('-'));
         if (string.IsNullOrWhiteSpace(file))
         {
-            stderr.WriteLine("Usage: repodrop inspect <file.deb> [--json]");
+            stderr.WriteLine("Usage: repodrop inspect <file.deb|file.ipa> [--json]");
             return 2;
+        }
+
+        if (Path.GetExtension(file).Equals(".ipa", StringComparison.OrdinalIgnoreCase))
+        {
+            var ipa = IpaInspector.Inspect(file);
+            if (json)
+            {
+                stdout.WriteLine(JsonSerializer.Serialize(ipa, RepoJsonContext.Default.IpaMetadata));
+                return 0;
+            }
+            stdout.WriteLine($"File:       {ipa.FileName} ({AptMetadataBuilder.FormatSize(ipa.Size)})");
+            stdout.WriteLine($"Bundle ID:  {ipa.BundleId}");
+            stdout.WriteLine($"Name:       {ipa.DisplayName}");
+            stdout.WriteLine($"Version:    {ipa.Version}");
+            stdout.WriteLine($"Min iOS:    {ipa.MinimumOSVersion}");
+            stdout.WriteLine($"Executable: {ipa.ExecutableName}");
+            stdout.WriteLine($"SHA256:     {ipa.Sha256}");
+            return 0;
         }
 
         var meta = DebInspector.Inspect(file);
@@ -504,12 +597,13 @@ public static class CliRunner
 
             Commands:
               init [dir] [--origin <name>] [--label <name>] [--desc <text>] [--port <n>] [--set-default]
-              add <file.deb|folder...> [--disabled] [--replace]
+              add <file.deb|file.ipa|folder|drive-url...> [--disabled] [--replace] [--arch <arch>]
+              add-drive <url> [--name <name>] [--id <bundleId>] [--ver <version>] [--arch <arch>] [--desc <text>] [--disabled] [--replace]
               remove <package|filename...>
               list [--enabled] [--disabled] [--json]
               enable <package|filename|all>
               disable <package|filename|all>
-              inspect <file.deb> [--json]
+              inspect <file.deb|file.ipa> [--json]
               config show | set [--origin ...] [--label ...] [--desc ...] [--port <n>] [--bind <ip>] [--set-default]
               rebuild
               serve [--port <n>] [--bind <ip>] [--no-qr]

@@ -230,16 +230,28 @@ public static class AptMetadataBuilder
             string file = Uri.EscapeDataString(pkg.FileName);
             string size = System.Net.WebUtility.HtmlEncode(FormatSize(pkg.Size));
             string desc = System.Net.WebUtility.HtmlEncode(pkg.Description.Split('\n')[0]);
+            string badge = pkg.SourceKind switch
+            {
+                "hot-ipa" => " · Drive Cài nóng",
+                "ipa" => " · IPA",
+                _ => ""
+            };
+            string extraBtn = pkg.SourceKind switch
+            {
+                "hot-ipa" => $"<a class=\"btn sec\" href=\"./hot-ipa/{Uri.EscapeDataString(pkg.Package)}.ipa\">Stream .ipa</a> ",
+                "ipa" when !string.IsNullOrWhiteSpace(pkg.LocalIpaFileName) => $"<a class=\"btn sec\" href=\"./ipas/{Uri.EscapeDataString(pkg.LocalIpaFileName!)}\">Download .ipa</a> ",
+                _ => ""
+            };
 
             items.Append($"""
                   <div class="card">
                     <div class="row">
                       <div>
                         <div class="pkg">{title}</div>
-                        <div class="meta">v{ver} · {arch} · {size}</div>
+                        <div class="meta">v{ver} · {arch} · {size}{badge}</div>
                         <div class="desc">{desc}</div>
                       </div>
-                      <a class="btn" href="./debs/{file}">Download .deb</a>
+                      <div class="actions">{extraBtn}<a class="btn" href="./debs/{file}">Download .deb</a></div>
                     </div>
                   </div>
 

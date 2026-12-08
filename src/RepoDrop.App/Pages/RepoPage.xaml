@@ -29,7 +29,7 @@
                 <StackPanel Spacing="2" VerticalAlignment="Center">
                     <TextBlock Text="Kho ứng dụng" Style="{StaticResource SettingsPageTitleStyle}" />
                     <TextBlock
-                        Text="Kéo thả tệp .deb và bật tắt quyền tải cho Cydia &amp; Sileo qua Wi-Fi cục bộ."
+                        Text="Kéo thả tệp .deb, .ipa hoặc gắn link Google Drive (.ipa cài nóng) cho Cydia &amp; Sileo qua Wi-Fi."
                         Style="{StaticResource SettingsDescriptionStyle}" />
                 </StackPanel>
                 <Button
@@ -79,17 +79,20 @@
                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                         <TextBlock
                             x:Name="DropTitleText"
-                            Text="Kéo thả tệp .deb vào đây"
+                            Text="Kéo thả tệp .deb hoặc .ipa vào đây"
                             Style="{StaticResource BodyStrongTextBlockStyle}" />
                         <TextBlock
-                            Text="Tự đọc gói Cydia (Rootful) và Sileo (Rootless), cập nhật kho ngay lập tức."
+                            Text="Tự đóng gói .ipa thành gói Cydia/Sileo hoặc thêm link Google Drive để iPhone tải trực tiếp khi cài."
                             Style="{StaticResource SettingsDescriptionStyle}" />
                     </StackPanel>
-                    <Button
-                        x:Name="BrowseDebBtn"
-                        Grid.Column="2"
-                        VerticalAlignment="Center"
-                        Click="OnBrowseDebClick" />
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <Button
+                            x:Name="AddDriveIpaBtn"
+                            Click="OnAddDriveIpaClick" />
+                        <Button
+                            x:Name="BrowseDebBtn"
+                            Click="OnBrowseDebClick" />
+                    </StackPanel>
                 </Grid>
             </Border>
 

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using RepoDrop.Core.Ipa;
 using RepoDrop.Core.Models;
 using RepoDrop.Core.Network;
 using RepoDrop.Core.Workspace;
@@ -190,6 +191,20 @@ public sealed class AptHttpServer : IAsyncDisposable
         }
 
         bool headOnly = method == "HEAD";
+        if (decodedPath.StartsWith("/hot-ipa/", StringComparison.Ordinal))
+        {
+            string slug = decodedPath["/hot-ipa/".Length..];
+            if (!slug.Contains('/', StringComparison.Ordinal) && workspace.TryGetHotIpaTarget(slug, out var hotEntry) && hotEntry is not null)
+            {
+                var (hotStatus, hotSent) = await ProxyHotIpaAsync(stream, hotEntry, headOnly, ct).ConfigureAwait(false);
+                Log(method, decodedPath, hotStatus, hotSent, remote);
+                return;
+            }
+            await SendTextResponseAsync(stream, 404, "Not Found", "Not Found", headOnly, ct).ConfigureAwait(false);
+            Log(method, decodedPath, 404, 0, remote);
+            return;
+        }
+
         (string? filePath, string contentType) = ResolveTargetFile(decodedPath);
 
         if (filePath is null || !File.Exists(filePath))
@@ -230,6 +245,19 @@ public sealed class AptHttpServer : IAsyncDisposable
                 return (null, "");
 
             return (candidate, "application/vnd.debian.binary-package");
+        }
+
+        if (path.StartsWith("/ipas/", StringComparison.Ordinal))
+        {
+            string fileName = path["/ipas/".Length..];
+            if (fileName.Contains('/', StringComparison.Ordinal) || !workspace.IsIpaDownloadAllowed(fileName))
+                return (null, "");
+
+            string candidate = Path.GetFullPath(Path.Combine(workspace.IpasPath, fileName));
+            if (!candidate.StartsWith(workspace.IpasPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                return (null, "");
+
+            return (candidate, "application/octet-stream");
         }
 
         if (path.StartsWith("/depictions/", StringComparison.Ordinal))
@@ -388,6 +416,76 @@ public sealed class AptHttpServer : IAsyncDisposable
         await stream.WriteAsync(Encoding.ASCII.GetBytes(header), ct).ConfigureAwait(false);
         if (!headOnly && payload.Length > 0)
             await stream.WriteAsync(payload, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(int StatusCode, long BytesSent)> ProxyHotIpaAsync(
+        NetworkStream stream,
+        RepoPackageEntry entry,
+        bool headOnly,
+        CancellationToken ct)
+    {
+        using var handler = new HttpClientHandler
+        {
+            AllowAutoRedirect = true,
+            CookieContainer = new CookieContainer(),
+            UseCookies = true
+        };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("RepoDrop/1.0");
+
+        try
+        {
+            using var remote = await GoogleDriveUrlHelper.OpenRemoteIpaStreamAsync(http, entry.RemoteUrl!, ct).ConfigureAwait(false);
+            string safeFile = $"{entry.Package}.ipa";
+            var hdr = new StringBuilder();
+            hdr.Append("HTTP/1.1 200 OK\r\n");
+            hdr.Append("Content-Type: application/octet-stream\r\n");
+            hdr.Append($"Content-Disposition: attachment; filename=\"{safeFile}\"\r\n");
+            hdr.Append("Cache-Control: no-store\r\n");
+            bool knownLen = remote.ContentLength is > 0;
+            if (knownLen)
+                hdr.Append($"Content-Length: {remote.ContentLength!.Value.ToString(CultureInfo.InvariantCulture)}\r\n");
+            else
+                hdr.Append("Transfer-Encoding: chunked\r\n");
+            hdr.Append("Connection: close\r\n\r\n");
+
+            await stream.WriteAsync(Encoding.ASCII.GetBytes(hdr.ToString()), ct).ConfigureAwait(false);
+            if (headOnly)
+                return (200, 0);
+
+            byte[] buf = new byte[65536];
+            long total = 0;
+            while (true)
+            {
+                int read = await remote.Stream.ReadAsync(buf.AsMemory(), ct).ConfigureAwait(false);
+                if (read <= 0)
+                    break;
+
+                if (knownLen)
+                {
+                    await stream.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                }
+                else
+                {
+                    byte[] chunkPrefix = Encoding.ASCII.GetBytes($"{read:X}\r\n");
+                    await stream.WriteAsync(chunkPrefix, ct).ConfigureAwait(false);
+                    await stream.WriteAsync(buf.AsMemory(0, read), ct).ConfigureAwait(false);
+                    await stream.WriteAsync("\r\n"u8.ToArray(), ct).ConfigureAwait(false);
+                }
+                total += read;
+            }
+
+            if (!knownLen)
+                await stream.WriteAsync("0\r\n\r\n"u8.ToArray(), ct).ConfigureAwait(false);
+
+            await stream.FlushAsync(ct).ConfigureAwait(false);
+            return (200, total);
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested)
+        {
+            await SendTextResponseAsync(stream, 502, "Bad Gateway", $"Hot-IPA upstream error: {ex.Message}", headOnly, ct).ConfigureAwait(false);
+            return (502, 0);
+        }
     }
 
     private void Log(string method, string path, int status, long bytesSent, string remote)
