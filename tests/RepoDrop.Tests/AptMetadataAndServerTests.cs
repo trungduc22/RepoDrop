@@ -92,6 +92,13 @@ public sealed class AptMetadataAndServerTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/Packages.zst")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/depictions/{r1.Entry.Package}.json")).StatusCode);
 
+        // Cydia/APT flat-repo /./ path requests must resolve cleanly
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/./Release")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/./Packages.bz2")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/./Packages.gz")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/./Packages")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync($"/./debs/{r1.Entry.FileName}")).StatusCode);
+
         // HEAD & Range test on enabled deb
         using var headResp = await http.SendAsync(new HttpRequestMessage(HttpMethod.Head, $"/debs/{r2.Entry.FileName}"));
         Assert.Equal(HttpStatusCode.OK, headResp.StatusCode);
@@ -110,6 +117,7 @@ public sealed class AptMetadataAndServerTests : IDisposable
         Assert.Contains("com.test.rootful", packagesAfterDisable);
         Assert.DoesNotContain("com.test.rootless", packagesAfterDisable);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/debs/{r2.Entry.FileName}")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/./debs/{r2.Entry.FileName}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync($"/depictions/{r2.Entry.Package}.json")).StatusCode);
 
         // Re-enable package 2 -> back in Packages & 200 OK

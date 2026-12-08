@@ -173,6 +173,15 @@ public sealed class AptHttpServer : IAsyncDisposable
             return;
         }
 
+        // Normalize APT/Cydia flat-repo prefixes such as /./Release, /./Packages.bz2, /./debs/foo.deb
+        while (decodedPath.Contains("//", StringComparison.Ordinal))
+            decodedPath = decodedPath.Replace("//", "/", StringComparison.Ordinal);
+        while (decodedPath.StartsWith("/./", StringComparison.Ordinal))
+            decodedPath = decodedPath[2..];
+        decodedPath = decodedPath.Replace("/./", "/", StringComparison.Ordinal);
+        if (decodedPath == "/.")
+            decodedPath = "/";
+
         if (method is not ("GET" or "HEAD"))
         {
             await SendTextResponseAsync(stream, 405, "Method Not Allowed", "Method Not Allowed", headOnly: false, ct).ConfigureAwait(false);
