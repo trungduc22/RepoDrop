@@ -99,7 +99,7 @@ public static partial class Program
                     {
                         RepositoryOwner = "trungduc22",
                         RepositoryName = "RepoDrop",
-                        CurrentVersion = "2.0.0",
+                        CurrentVersion = "2.0.1",
                         Channel = UpdateChannel.Stable,
                         Architecture = "x64",
                         AutoCheckOnStartup = false,

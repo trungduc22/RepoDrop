@@ -20,7 +20,8 @@ public sealed class RepoServerController : IAsyncDisposable
     public bool IsRunning => server.IsRunning;
     public int BoundPort => server.BoundPort;
     public string LanIp { get; private set; }
-    public string ActiveBaseUrl => server.IsRunning
+    private string DefaultBaseUrl => $"http://{LanIp}:8088";
+    public string ActiveBaseUrl => server is { IsRunning: true }
         ? $"http://{server.LanIp}:{server.BoundPort}"
         : $"http://{LanIp}:{LoadManifest().Config.Port}";
     public string ActiveLanUrl => ActiveBaseUrl + "/";
@@ -33,7 +34,7 @@ public sealed class RepoServerController : IAsyncDisposable
         LanIp = NetworkDiscovery.GetPreferredLanIp();
         workspace = new RepoWorkspace(initialRepoPath);
         if (!File.Exists(workspace.ManifestPath))
-            workspace.Initialize(baseUrl: ActiveBaseUrl);
+            workspace.Initialize(baseUrl: DefaultBaseUrl);
         server = new AptHttpServer(workspace);
         StartWatcher();
     }
@@ -41,7 +42,7 @@ public sealed class RepoServerController : IAsyncDisposable
     public RepoManifest LoadManifest()
     {
         if (!File.Exists(workspace.ManifestPath))
-            return workspace.Initialize(baseUrl: ActiveBaseUrl);
+            return workspace.Initialize(baseUrl: DefaultBaseUrl);
         return workspace.Load();
     }
 
@@ -53,7 +54,7 @@ public sealed class RepoServerController : IAsyncDisposable
 
         workspace = new RepoWorkspace(newRepoPath);
         if (!File.Exists(workspace.ManifestPath))
-            workspace.Initialize(baseUrl: $"http://{LanIp}:8088");
+            workspace.Initialize(baseUrl: DefaultBaseUrl);
         RepoWorkspace.SaveDefaultRepoPath(workspace.RootPath);
 
         server = new AptHttpServer(workspace);

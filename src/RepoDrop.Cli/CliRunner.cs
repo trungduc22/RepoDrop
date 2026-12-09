@@ -15,7 +15,7 @@ namespace RepoDrop.Cli;
 
 public static class CliRunner
 {
-    public const string VersionText = "RepoDrop CLI 2.0.0";
+    public const string VersionText = "RepoDrop CLI 2.0.1";
 
     public static async Task<int> ExecuteAsync(
         string[] args,

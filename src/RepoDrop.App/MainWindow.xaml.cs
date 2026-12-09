@@ -228,9 +228,9 @@ public sealed partial class MainWindow : Window
         return new AboutPage(
             sdkText,
             new("RepoDrop",
-                "2.0.0",
+                "2.0.1",
                 typeof(NskIcon).Assembly.GetName().Version?.ToString(3) ?? "1.1.4",
-                asm.GetName().Version?.ToString() ?? "2.0.0",
+                asm.GetName().Version?.ToString() ?? "2.0.1",
                 "local",
                 "Stable",
                 "MIT",
