@@ -72,11 +72,12 @@ jobs:
           }
           Copy-Item "$feed\*.nupkg" $nskFeed -Force
 
+          Get-ChildItem NativeShellKit -Recurse -Filter 'packages*.lock.json' | Remove-Item -Force
           foreach ($proj in @(
             'NativeShellKit\src\NativeShellKit.Core\NativeShellKit.Core.csproj',
             'NativeShellKit\src\NativeShellKit.UI\NativeShellKit.UI.csproj'
           )) {
-            dotnet restore $proj -p:Platform=x64 -p:RestorePackagesWithLockFile=false --force-evaluate "-p:RestoreAdditionalProjectSources=$feed"
+            dotnet restore $proj -p:Platform=x64 --force-evaluate "-p:RestoreAdditionalProjectSources=$feed"
             dotnet build $proj -c Release -p:Platform=x64 --no-restore
             dotnet pack $proj -c Release -p:Platform=x64 --no-build -o $feed
           }
