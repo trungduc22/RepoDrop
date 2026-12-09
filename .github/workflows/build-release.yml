@@ -1,0 +1,206 @@
+name: RepoDrop CI & Release
+
+on:
+  push:
+    branches: [ main, 'feat/**' ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-core:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout RepoDrop
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore, build, and run RepoDrop.Tests
+        run: |
+          dotnet restore tests/RepoDrop.Tests/RepoDrop.Tests.csproj
+          dotnet test tests/RepoDrop.Tests/RepoDrop.Tests.csproj -c Release --no-restore --logger "console;verbosity=normal"
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout RepoDrop
+        uses: actions/checkout@v4
+        with:
+          path: RepoDrop
+
+      - name: Checkout LopitanCore
+        uses: actions/checkout@v4
+        with:
+          repository: trungduc22/LopitanCore
+          path: LopitanCore
+
+      - name: Checkout NativeShellKit
+        uses: actions/checkout@v4
+        with:
+          repository: trungduc22/NativeShellKit
+          path: NativeShellKit
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack LopitanCore and NativeShellKit into local-feed
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $feed = Join-Path $PWD 'RepoDrop\artifacts\local-feed'
+          New-Item -ItemType Directory -Path $feed -Force | Out-Null
+
+          foreach ($proj in @(
+            'LopitanCore\src\LopitanCore.Abstractions\LopitanCore.Abstractions.csproj',
+            'LopitanCore\src\LopitanCore.Engine\LopitanCore.Engine.csproj',
+            'LopitanCore\src\LopitanCore.Ipc\LopitanCore.Ipc.csproj'
+          )) {
+            dotnet restore $proj
+            dotnet pack $proj -c Release --no-restore -o $feed
+          }
+
+          foreach ($proj in @(
+            'NativeShellKit\src\NativeShellKit.Core\NativeShellKit.Core.csproj',
+            'NativeShellKit\src\NativeShellKit.UI\NativeShellKit.UI.csproj'
+          )) {
+            dotnet restore $proj -p:Platform=x64 "-p:RestoreAdditionalProjectSources=$feed"
+            dotnet build $proj -c Release -p:Platform=x64 --no-restore
+            dotnet pack $proj -c Release -p:Platform=x64 --no-build -o $feed
+          }
+
+      - name: Build and publish RepoDrop CLI (Native AOT) and WinUI 3 App
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Location RepoDrop
+          $stage = Join-Path $PWD 'artifacts\dist\win-x64'
+          $dist  = Join-Path $PWD 'artifacts\release'
+          New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
+
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r win-x64
+          dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r win-x64 -p:PublishAot=true --no-restore -o $stage --nologo
+
+          dotnet restore src/RepoDrop.App/RepoDrop.App.csproj -r win-x64 -p:Platform=x64
+          dotnet publish src/RepoDrop.App/RepoDrop.App.csproj -c Release -r win-x64 -p:Platform=x64 --no-restore -m:1 -o $stage --nologo
+
+          Get-ChildItem $stage -Recurse -Include '*.pdb' | Remove-Item -Force -ErrorAction SilentlyContinue
+
+          & (Join-Path $stage 'repodrop.exe') --version
+          foreach ($req in @('repodrop.exe', 'RepoDrop.App.exe', 'RepoDrop.App.pri', 'NativeShellKit.UI.pri', 'MainWindow.xbf', 'Pages\RepoPage.xbf', 'Pages\SyncPage.xbf')) {
+            if (-not (Test-Path (Join-Path $stage $req))) {
+              throw "Missing Windows artifact file: $req"
+            }
+          }
+
+          Compress-Archive -Path "$stage\*" -DestinationPath "$dist\RepoDrop-Windows-x64.zip" -CompressionLevel Optimal -Force
+
+      - name: Upload Windows package
+        uses: actions/upload-artifact@v4
+        with:
+          name: repodrop-windows
+          path: RepoDrop/artifacts/release/RepoDrop-Windows-x64.zip
+          if-no-files-found: error
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout RepoDrop
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Publish Universal Native AOT repodrop CLI (osx-arm64 + osx-x64)
+        run: |
+          set -euo pipefail
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-arm64
+          dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r osx-arm64 -p:PublishAot=true --no-restore -o artifacts/cli-arm64 --nologo
+
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-x64
+          dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r osx-x64 -p:PublishAot=true --no-restore -o artifacts/cli-x64 --nologo
+
+          mkdir -p artifacts/cli-universal
+          lipo -create artifacts/cli-arm64/repodrop artifacts/cli-x64/repodrop -output artifacts/cli-universal/repodrop
+          chmod +x artifacts/cli-universal/repodrop
+          lipo -info artifacts/cli-universal/repodrop
+          ./artifacts/cli-universal/repodrop --version
+
+      - name: Build Universal RepoDrop.app and DMG
+        run: |
+          set -euo pipefail
+          swift build --package-path src/RepoDrop.Mac -c release --arch arm64 --arch x86_64
+          BIN_PATH="$(swift build --package-path src/RepoDrop.Mac -c release --arch arm64 --arch x86_64 --show-bin-path)/RepoDropMac"
+          test -x "$BIN_PATH"
+
+          APP_DIR="artifacts/mac-stage/RepoDrop.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/RepoDropMac"
+          cp artifacts/cli-universal/repodrop "$APP_DIR/Contents/MacOS/repodrop"
+          cp src/RepoDrop.Mac/Resources/Info.plist "$APP_DIR/Contents/Info.plist"
+          chmod +x "$APP_DIR/Contents/MacOS/RepoDropMac" "$APP_DIR/Contents/MacOS/repodrop"
+
+          codesign --force --deep --sign - "$APP_DIR"
+          codesign -v --strict "$APP_DIR"
+          lipo -info "$APP_DIR/Contents/MacOS/RepoDropMac"
+          lipo -info "$APP_DIR/Contents/MacOS/repodrop"
+
+          mkdir -p artifacts/release
+          hdiutil create -volname "RepoDrop" -srcfolder "artifacts/mac-stage" -ov -format UDZO "artifacts/release/RepoDrop-macOS-Universal.dmg"
+          test -s "artifacts/release/RepoDrop-macOS-Universal.dmg"
+
+      - name: Upload macOS package
+        uses: actions/upload-artifact@v4
+        with:
+          name: repodrop-macos
+          path: artifacts/release/RepoDrop-macOS-Universal.dmg
+          if-no-files-found: error
+
+  publish-release:
+    needs: [test-core, build-windows, build-macos]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows package
+        uses: actions/download-artifact@v4
+        with:
+          name: repodrop-windows
+          path: release-assets
+
+      - name: Download macOS package
+        uses: actions/download-artifact@v4
+        with:
+          name: repodrop-macos
+          path: release-assets
+
+      - name: Verify assets and generate SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-assets
+          test -s RepoDrop-Windows-x64.zip
+          test -s RepoDrop-macOS-Universal.dmg
+          sha256sum RepoDrop-Windows-x64.zip RepoDrop-macOS-Universal.dmg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "RepoDrop ${{ github.ref_name }}"
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: release-assets/*

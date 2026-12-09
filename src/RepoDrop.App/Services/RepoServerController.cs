@@ -1,6 +1,7 @@
 using RepoDrop.Core.Models;
 using RepoDrop.Core.Network;
 using RepoDrop.Core.Server;
+using RepoDrop.Core.Sync;
 using RepoDrop.Core.Workspace;
 
 namespace RepoDrop.App.Services;
@@ -148,6 +149,30 @@ public sealed class RepoServerController : IAsyncDisposable
     {
         workspace.Remove(fileName, ActiveBaseUrl);
         StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public IReadOnlyList<SyncSourceConfig> GetSyncSources()
+        => workspace.GetSyncSources();
+
+    public SyncSourceConfig AddOrUpdateSyncSource(SyncSourceConfig source)
+    {
+        var saved = workspace.AddOrUpdateSyncSource(source);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return saved;
+    }
+
+    public void RemoveSyncSource(string selector)
+    {
+        workspace.RemoveSyncSource(selector);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public async Task<SyncRunResult> SyncAsync(string? selector = null, CancellationToken ct = default)
+    {
+        using var engine = new RepoSyncEngine();
+        var res = await engine.SyncAsync(workspace, selector, ActiveBaseUrl, ct).ConfigureAwait(false);
+        StateChanged?.Invoke(this, EventArgs.Empty);
+        return res;
     }
 
     public async Task UpdateRepoConfigAsync(string label, int port)

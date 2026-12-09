@@ -34,6 +34,7 @@ public sealed partial class RepoPage : Page
     private readonly TextBlock heroStatusText = new() { FontSize = 12, FontWeight = FontWeights.SemiBold };
     private readonly Button copyUrlBtn = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Button qrBtn = new() { VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button syncQuickBtn = new() { VerticalAlignment = VerticalAlignment.Center };
     private readonly Button serverToggleBtn = new() { VerticalAlignment = VerticalAlignment.Center };
 
     public RepoPage(RepoServerController controller, Window window, SpotlightEffects effects)
@@ -85,12 +86,16 @@ public sealed partial class RepoPage : Page
         qrBtn.Content = BuildIconLabel("qr_code", "Mã QR");
         qrBtn.Click += OnShowQrClick;
 
+        syncQuickBtn.Content = BuildIconLabel("arrow_sync", "Đồng bộ");
+        syncQuickBtn.Click += OnQuickSyncClick;
+
         serverToggleBtn.Style = (Style)Application.Current.Resources["AccentButtonStyle"];
         serverToggleBtn.Click += OnToggleServerClick;
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         actions.Children.Add(copyUrlBtn);
         actions.Children.Add(qrBtn);
+        actions.Children.Add(syncQuickBtn);
         actions.Children.Add(serverToggleBtn);
 
         var heroGrid = new Grid { ColumnSpacing = 16, RowSpacing = 12 };
@@ -278,6 +283,34 @@ public sealed partial class RepoPage : Page
             Style = (Style)Application.Current.Resources["SettingsRowBorderStyle"],
             Child = rowGrid
         };
+    }
+
+    private async void OnQuickSyncClick(object sender, RoutedEventArgs e)
+    {
+        syncQuickBtn.IsEnabled = false;
+        try
+        {
+            var sources = controller.GetSyncSources();
+            if (sources.Count == 0)
+            {
+                ShowInfo(InfoBarSeverity.Informational, "Chưa có nguồn đồng bộ", "Mở mục 'Đồng bộ' bên trái để thêm repo GitHub hoặc Google Drive API.");
+                return;
+            }
+
+            var res = await controller.SyncAsync();
+            if (res.Errors.Count > 0)
+                ShowInfo(InfoBarSeverity.Warning, "Đồng bộ hoàn tất kèm cảnh báo", $"+{res.AddedCount} thêm, ~{res.UpdatedCount} cập nhật, {res.Errors.Count} lỗi ({res.Errors[0]}).");
+            else
+                ShowInfo(InfoBarSeverity.Success, "Đã đồng bộ nguồn", $"Đã quét {res.SourcesProcessed} nguồn: +{res.AddedCount} thêm, ~{res.UpdatedCount} cập nhật, ={res.SkippedCount} giữ nguyên.");
+        }
+        catch (Exception ex)
+        {
+            ShowInfo(InfoBarSeverity.Error, "Lỗi đồng bộ", ex.Message);
+        }
+        finally
+        {
+            syncQuickBtn.IsEnabled = true;
+        }
     }
 
     private async void OnToggleServerClick(object sender, RoutedEventArgs e)

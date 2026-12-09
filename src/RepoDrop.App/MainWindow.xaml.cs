@@ -117,6 +117,7 @@ public sealed partial class MainWindow : Window
     private void RegisterRoutes()
     {
         Add("repo", "Kho gói", "apps", () => new RepoPage(controller, this, effects), 0);
+        Add("sync", "Đồng bộ", "arrow_sync", () => new SyncPage(controller, this), 1);
         Add("settings", sdkText["Settings"], "settings", CreateSettings, 9, footer: true);
         Add("diagnostics", sdkText["Diagnostics"], "stethoscope", () => new DiagnosticsPage(sdkText, logger), 10, hidden: true);
         Add("about", sdkText["About"], "info", CreateAbout, 11, hidden: true);
@@ -227,9 +228,9 @@ public sealed partial class MainWindow : Window
         return new AboutPage(
             sdkText,
             new("RepoDrop",
-                "1.0.0",
-                typeof(NskIcon).Assembly.GetName().Version?.ToString(3) ?? "1.1.6",
-                asm.GetName().Version?.ToString() ?? "1.0.0",
+                "2.0.0",
+                typeof(NskIcon).Assembly.GetName().Version?.ToString(3) ?? "1.1.4",
+                asm.GetName().Version?.ToString() ?? "2.0.0",
                 "local",
                 "Stable",
                 "MIT",

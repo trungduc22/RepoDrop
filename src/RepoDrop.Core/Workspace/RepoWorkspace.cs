@@ -97,7 +97,14 @@ public sealed class RepoWorkspace
         }
     }
 
-    public AddDebResult AddDeb(string sourceFilePath, bool enabled = true, bool replaceSamePackage = false, string? baseUrl = null)
+    public AddDebResult AddDeb(
+        string sourceFilePath,
+        bool enabled = true,
+        bool replaceSamePackage = false,
+        string? baseUrl = null,
+        string? syncSourceId = null,
+        string? sourceAssetId = null,
+        string? sourceMd5 = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceFilePath);
         string fullSource = Path.GetFullPath(sourceFilePath);
@@ -115,7 +122,10 @@ public sealed class RepoWorkspace
                 enabled: enabled,
                 replaceSamePackage: replaceSamePackage,
                 baseUrl: baseUrl,
-                sourceKind: "deb");
+                sourceKind: "deb",
+                syncSourceId: syncSourceId,
+                sourceAssetId: sourceAssetId,
+                sourceMd5: sourceMd5);
         }
     }
 
@@ -124,7 +134,10 @@ public sealed class RepoWorkspace
         string architecture = "iphoneos-arm",
         bool enabled = true,
         bool replaceSamePackage = false,
-        string? baseUrl = null)
+        string? baseUrl = null,
+        string? syncSourceId = null,
+        string? sourceAssetId = null,
+        string? sourceMd5 = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ipaFilePath);
         string fullIpa = Path.GetFullPath(ipaFilePath);
@@ -156,7 +169,10 @@ public sealed class RepoWorkspace
                     baseUrl: baseUrl,
                     sourceKind: "ipa",
                     localIpaFileName: localIpaName,
-                    appFolderName: ipaMeta.AppFolderName);
+                    appFolderName: ipaMeta.AppFolderName,
+                    syncSourceId: syncSourceId,
+                    sourceAssetId: sourceAssetId,
+                    sourceMd5: sourceMd5);
             }
             finally
             {
@@ -437,7 +453,10 @@ public sealed class RepoWorkspace
         string sourceKind,
         string? remoteUrl = null,
         string? localIpaFileName = null,
-        string? appFolderName = null)
+        string? appFolderName = null,
+        string? syncSourceId = null,
+        string? sourceAssetId = null,
+        string? sourceMd5 = null)
     {
         Directory.CreateDirectory(RootPath);
         Directory.CreateDirectory(DebsPath);
@@ -495,6 +514,9 @@ public sealed class RepoWorkspace
             RemoteUrl = remoteUrl,
             LocalIpaFileName = localIpaFileName,
             AppFolderName = appFolderName,
+            SyncSourceId = syncSourceId,
+            SourceAssetId = sourceAssetId,
+            SourceMd5 = sourceMd5,
             ExtraFields = meta.ExtraFields.Count > 0 ? meta.ExtraFields : null
         };
 
@@ -502,6 +524,134 @@ public sealed class RepoWorkspace
         SaveUnsafe(manifest);
         AptMetadataBuilder.RebuildAll(RootPath, manifest, baseUrl);
         return new AddDebResult(entry, replaced);
+    }
+
+    public List<SyncSourceConfig> GetSyncSources()
+    {
+        lock (gate)
+        {
+            return File.Exists(ManifestPath) ? LoadUnsafe().SyncSources : new List<SyncSourceConfig>();
+        }
+    }
+
+    public SyncSourceConfig AddOrUpdateSyncSource(SyncSourceConfig source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        lock (gate)
+        {
+            Directory.CreateDirectory(RootPath);
+            var manifest = File.Exists(ManifestPath) ? LoadUnsafe() : new RepoManifest();
+
+            bool hadExplicitId = !string.IsNullOrWhiteSpace(source.Id);
+            if (!hadExplicitId)
+                source.Id = Guid.NewGuid().ToString("N")[..8];
+
+            if (string.IsNullOrWhiteSpace(source.Name))
+            {
+                source.Name = string.Equals(source.Kind, "github", StringComparison.OrdinalIgnoreCase)
+                    ? (source.Repository ?? "GitHub Repo")
+                    : (!string.IsNullOrWhiteSpace(source.DriveFolderId)
+                        ? $"Drive Folder {source.DriveFolderId[..Math.Min(8, source.DriveFolderId.Length)]}"
+                        : $"Drive File {(source.DriveFileId ?? "")[..Math.Min(8, (source.DriveFileId ?? "").Length)]}");
+            }
+
+            int idx = manifest.SyncSources.FindIndex(s =>
+                string.Equals(s.Id, source.Id, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrWhiteSpace(source.Repository) &&
+                 string.Equals(s.Kind, "github", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(s.Repository, source.Repository, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(source.DriveFolderId) &&
+                 string.Equals(s.Kind, "gdrive", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(s.DriveFolderId, source.DriveFolderId, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrWhiteSpace(source.DriveFileId) &&
+                 string.Equals(s.Kind, "gdrive", StringComparison.OrdinalIgnoreCase) &&
+                 string.Equals(s.DriveFileId, source.DriveFileId, StringComparison.OrdinalIgnoreCase)));
+
+            if (idx >= 0)
+            {
+                if (!hadExplicitId)
+                    source.Id = manifest.SyncSources[idx].Id;
+                manifest.SyncSources[idx] = source;
+            }
+            else
+            {
+                manifest.SyncSources.Add(source);
+            }
+
+            SaveUnsafe(manifest);
+            return source;
+        }
+    }
+
+    public int RemoveSyncSource(string selector)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(selector);
+        string clean = selector.Trim();
+        lock (gate)
+        {
+            if (!File.Exists(ManifestPath))
+                return 0;
+
+            var manifest = LoadUnsafe();
+            int removed = manifest.SyncSources.RemoveAll(s =>
+                string.Equals(s.Id, clean, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.Name, clean, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.Repository, clean, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.DriveFolderId, clean, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(s.DriveFileId, clean, StringComparison.OrdinalIgnoreCase));
+
+            if (removed > 0)
+                SaveUnsafe(manifest);
+            return removed;
+        }
+    }
+
+    public void UpdateSyncSourceStatus(string sourceId, string? tagOrEtag, string summary)
+    {
+        lock (gate)
+        {
+            if (!File.Exists(ManifestPath))
+                return;
+            var manifest = LoadUnsafe();
+            var src = manifest.SyncSources.FirstOrDefault(s => string.Equals(s.Id, sourceId, StringComparison.OrdinalIgnoreCase));
+            if (src is not null)
+            {
+                src.LastSyncedUtc = DateTimeOffset.UtcNow;
+                if (!string.IsNullOrWhiteSpace(tagOrEtag))
+                    src.LastSyncTagOrEtag = tagOrEtag;
+                src.LastSyncSummary = summary;
+                SaveUnsafe(manifest);
+            }
+        }
+    }
+
+    public bool HasMatchingSyncedPackage(string syncSourceId, string sourceAssetId, string? expectedSha256 = null, string? expectedMd5 = null)
+    {
+        lock (gate)
+        {
+            if (!File.Exists(ManifestPath))
+                return false;
+            var manifest = LoadUnsafe();
+            foreach (var p in manifest.Packages)
+            {
+                if (!File.Exists(Path.Combine(DebsPath, p.FileName)))
+                    continue;
+                bool sameSource = string.Equals(p.SyncSourceId, syncSourceId, StringComparison.OrdinalIgnoreCase) &&
+                                  string.Equals(p.SourceAssetId, sourceAssetId, StringComparison.OrdinalIgnoreCase);
+                if (!sameSource)
+                    continue;
+
+                if (!string.IsNullOrWhiteSpace(expectedSha256) &&
+                    string.Equals(p.Sha256, expectedSha256, StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+                if (!string.IsNullOrWhiteSpace(expectedMd5) &&
+                    (string.Equals(p.SourceMd5, expectedMd5, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(p.Md5, expectedMd5, StringComparison.OrdinalIgnoreCase)))
+                    return true;
+            }
+            return false;
+        }
     }
 
     private void RefreshHotIpaStubsUnsafe(RepoManifest manifest, string? baseUrl)

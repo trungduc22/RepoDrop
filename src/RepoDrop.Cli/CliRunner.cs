@@ -8,13 +8,14 @@ using RepoDrop.Core.Ipa;
 using RepoDrop.Core.Models;
 using RepoDrop.Core.Network;
 using RepoDrop.Core.Server;
+using RepoDrop.Core.Sync;
 using RepoDrop.Core.Workspace;
 
 namespace RepoDrop.Cli;
 
 public static class CliRunner
 {
-    public const string VersionText = "RepoDrop CLI 1.1.0";
+    public const string VersionText = "RepoDrop CLI 2.0.0";
 
     public static async Task<int> ExecuteAsync(
         string[] args,
@@ -87,6 +88,9 @@ public static class CliRunner
                 "disable" => HandleSetEnabled(cmdArgs, repoOverride, enabled: false, stdout, stderr),
                 "inspect" => HandleInspect(cmdArgs, stdout, stderr),
                 "config" => HandleConfig(cmdArgs, repoOverride, stdout, stderr),
+                "status" => HandleStatus(cmdArgs, repoOverride, stdout),
+                "source" => HandleSource(cmdArgs, repoOverride, stdout, stderr),
+                "sync" => await HandleSyncAsync(cmdArgs, repoOverride, stdout, stderr, ct).ConfigureAwait(false),
                 "rebuild" => HandleRebuild(repoOverride, stdout),
                 "serve" => await HandleServeAsync(cmdArgs, repoOverride, stdout, stderr, ct).ConfigureAwait(false),
                 "gui" => HandleGui(repoOverride, stdout, stderr),
@@ -537,6 +541,237 @@ public static class CliRunner
         return 0;
     }
 
+    private static int HandleStatus(string[] args, string? repoOverride, TextWriter stdout)
+    {
+        bool json = args.Contains("--json", StringComparer.OrdinalIgnoreCase);
+        var ws = OpenWorkspace(repoOverride, createIfMissing: true);
+        var manifest = ws.Load();
+        string ip = NetworkDiscovery.GetPreferredLanIp();
+        string lanUrl = $"http://{ip}:{manifest.Config.Port}/";
+        var summary = new RepoStatusSummary
+        {
+            RepoPath = ws.RootPath,
+            Origin = manifest.Config.Origin,
+            Label = manifest.Config.Label,
+            Port = manifest.Config.Port,
+            LanIp = ip,
+            LanUrl = lanUrl,
+            SileoUrl = $"sileo://source/{lanUrl}",
+            PackageCount = manifest.Packages.Count,
+            EnabledPackageCount = manifest.Packages.Count(p => p.Enabled),
+            SyncSourceCount = manifest.SyncSources.Count
+        };
+
+        if (json)
+        {
+            stdout.WriteLine(JsonSerializer.Serialize(summary, RepoJsonContext.Default.RepoStatusSummary));
+            return 0;
+        }
+
+        stdout.WriteLine($"Repository: {summary.RepoPath}");
+        stdout.WriteLine($"Origin:     {summary.Origin} ({summary.Label})");
+        stdout.WriteLine($"Cydia URL:  {summary.LanUrl}");
+        stdout.WriteLine($"Sileo URL:  {summary.SileoUrl}");
+        stdout.WriteLine($"Packages:   {summary.EnabledPackageCount}/{summary.PackageCount} enabled");
+        stdout.WriteLine($"Sources:    {summary.SyncSourceCount}");
+        return 0;
+    }
+
+    private static int HandleSource(string[] args, string? repoOverride, TextWriter stdout, TextWriter stderr)
+    {
+        if (args.Length == 0 || args[0].Equals("list", StringComparison.OrdinalIgnoreCase) || args[0].Equals("ls", StringComparison.OrdinalIgnoreCase))
+        {
+            bool json = args.Contains("--json", StringComparer.OrdinalIgnoreCase);
+            var ws = OpenWorkspace(repoOverride, createIfMissing: true);
+            var sources = ws.GetSyncSources();
+            if (json)
+            {
+                var redacted = sources.Select(RedactSecrets).ToList();
+                stdout.WriteLine(JsonSerializer.Serialize(redacted, RepoJsonContext.Default.ListSyncSourceConfig));
+                return 0;
+            }
+
+            if (sources.Count == 0)
+            {
+                stdout.WriteLine("No sync sources configured.");
+                return 0;
+            }
+
+            stdout.WriteLine($"{"ID",-10} {"KIND",-8} {"PREFER",-7} {"TARGET",-36} {"NAME"}");
+            foreach (var s in sources)
+            {
+                string target = s.Kind.Equals("github", StringComparison.OrdinalIgnoreCase)
+                    ? (s.Repository ?? "")
+                    : (!string.IsNullOrWhiteSpace(s.DriveFolderId) ? $"folder:{s.DriveFolderId}" : $"file:{s.DriveFileId}");
+                stdout.WriteLine($"{s.Id,-10} {s.Kind,-8} {s.PreferKind,-7} {Truncate(target, 36),-36} {s.Name}");
+            }
+            return 0;
+        }
+
+        string sub = args[0].ToLowerInvariant();
+        if (sub == "remove" || sub == "rm")
+        {
+            if (args.Length < 2)
+            {
+                stderr.WriteLine("Usage: repodrop source remove <id|repo|folderId|name>");
+                return 2;
+            }
+            var ws = OpenWorkspace(repoOverride, createIfMissing: false);
+            int removed = 0;
+            foreach (string sel in args.Skip(1))
+                removed += ws.RemoveSyncSource(sel);
+            if (removed == 0)
+            {
+                stderr.WriteLine("No matching sync source found.");
+                return 1;
+            }
+            stdout.WriteLine($"Removed {removed} sync source(s).");
+            return 0;
+        }
+
+        if (sub == "add")
+        {
+            if (args.Length < 2)
+            {
+                stderr.WriteLine("Usage: repodrop source add <github|gdrive> [options]");
+                return 2;
+            }
+
+            string kind = args[1].ToLowerInvariant();
+            string? repo = null, name = null, token = null, apiKey = null, oauth = null, folderId = null, fileId = null, pattern = null;
+            string prefer = "deb", arch = "iphoneos-arm";
+            bool includeActions = false, includePrereleases = false, disabled = false;
+
+            for (int i = 2; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--name" when i + 1 < args.Length: name = args[++i]; break;
+                    case "--token" when i + 1 < args.Length: token = args[++i]; break;
+                    case "--api-key" when i + 1 < args.Length: apiKey = args[++i]; break;
+                    case "--oauth-token" when i + 1 < args.Length: oauth = args[++i]; break;
+                    case "--folder" when i + 1 < args.Length: folderId = args[++i]; break;
+                    case "--file" when i + 1 < args.Length: fileId = args[++i]; break;
+                    case "--prefer" when i + 1 < args.Length: prefer = args[++i]; break;
+                    case "--pattern" when i + 1 < args.Length: pattern = args[++i]; break;
+                    case "--arch" when i + 1 < args.Length: arch = args[++i]; break;
+                    case "--actions": includeActions = true; break;
+                    case "--prerelease": includePrereleases = true; break;
+                    case "--disabled": disabled = true; break;
+                    default:
+                        if (!args[i].StartsWith('-') && kind == "github" && repo is null)
+                            repo = args[i];
+                        else if (!args[i].StartsWith('-') && kind == "gdrive" && folderId is null && fileId is null)
+                            folderId = args[i];
+                        break;
+                }
+            }
+
+            if (kind == "github" && string.IsNullOrWhiteSpace(repo))
+            {
+                stderr.WriteLine("Usage: repodrop source add github <owner/repo> [--name ...] [--token ...] [--actions] [--prerelease] [--prefer deb|ipa|all] [--pattern <glob>] [--arch <arch>]");
+                return 2;
+            }
+            if (kind is "gdrive" or "drive")
+            {
+                kind = "gdrive";
+                if (string.IsNullOrWhiteSpace(folderId) && string.IsNullOrWhiteSpace(fileId))
+                {
+                    stderr.WriteLine("Usage: repodrop source add gdrive (--folder <id> | --file <id>) [--api-key <key> | --oauth-token <token>] [--name ...] [--prefer deb|ipa|all] [--pattern <glob>]");
+                    return 2;
+                }
+                if (string.IsNullOrWhiteSpace(apiKey) && string.IsNullOrWhiteSpace(oauth))
+                {
+                    stderr.WriteLine("Error: Google Drive source requires --api-key or --oauth-token.");
+                    return 2;
+                }
+            }
+            else if (kind != "github")
+            {
+                stderr.WriteLine($"Unsupported source kind '{kind}'. Expected 'github' or 'gdrive'.");
+                return 2;
+            }
+
+            var ws = OpenWorkspace(repoOverride, createIfMissing: true);
+            var saved = ws.AddOrUpdateSyncSource(new SyncSourceConfig
+            {
+                Kind = kind,
+                Name = name ?? "",
+                Enabled = !disabled,
+                Repository = repo,
+                GitHubToken = token,
+                IncludeActionsArtifacts = includeActions,
+                IncludePrereleases = includePrereleases,
+                DriveApiKey = apiKey,
+                DriveOAuthToken = oauth,
+                DriveFolderId = folderId,
+                DriveFileId = fileId,
+                PreferKind = prefer,
+                AssetPattern = pattern,
+                DefaultArchitecture = arch
+            });
+
+            stdout.WriteLine($"Saved {saved.Kind} sync source [{saved.Id}] {saved.Name} (prefer={saved.PreferKind})");
+            return 0;
+        }
+
+        stderr.WriteLine("Usage: repodrop source <add|list|remove> ...");
+        return 2;
+    }
+
+    private static async Task<int> HandleSyncAsync(string[] args, string? repoOverride, TextWriter stdout, TextWriter stderr, CancellationToken ct)
+    {
+        bool json = args.Contains("--json", StringComparer.OrdinalIgnoreCase);
+        string? selector = args.FirstOrDefault(a => !a.StartsWith('-'));
+
+        var ws = OpenWorkspace(repoOverride, createIfMissing: true);
+        var manifest = ws.Load();
+        string baseUrl = $"http://{NetworkDiscovery.GetPreferredLanIp()}:{manifest.Config.Port}";
+
+        using var engine = new RepoSyncEngine();
+        var result = await engine.SyncAsync(ws, selector, baseUrl, ct).ConfigureAwait(false);
+
+        if (json)
+        {
+            await stdout.WriteLineAsync(JsonSerializer.Serialize(result, RepoJsonContext.Default.SyncRunResult)).ConfigureAwait(false);
+            return result.Errors.Count > 0 ? 1 : 0;
+        }
+
+        await stdout.WriteLineAsync($"Synced {result.SourcesProcessed} source(s): +{result.AddedCount} added, ~{result.UpdatedCount} updated, ={result.SkippedCount} skipped, !{result.FailedCount} failed.").ConfigureAwait(false);
+        foreach (var item in result.Items)
+        {
+            await stdout.WriteLineAsync($"  [{item.Action,-7}] {item.SourceName} :: {item.AssetName} -> {item.Message}").ConfigureAwait(false);
+        }
+        foreach (string err in result.Errors)
+        {
+            await stderr.WriteLineAsync($"  Error: {err}").ConfigureAwait(false);
+        }
+
+        return result.Errors.Count > 0 ? 1 : 0;
+    }
+
+    private static SyncSourceConfig RedactSecrets(SyncSourceConfig s) => new()
+    {
+        Id = s.Id,
+        Kind = s.Kind,
+        Name = s.Name,
+        Enabled = s.Enabled,
+        Repository = s.Repository,
+        GitHubToken = string.IsNullOrWhiteSpace(s.GitHubToken) ? null : "[configured]",
+        IncludeActionsArtifacts = s.IncludeActionsArtifacts,
+        IncludePrereleases = s.IncludePrereleases,
+        DriveApiKey = string.IsNullOrWhiteSpace(s.DriveApiKey) ? null : "[configured]",
+        DriveOAuthToken = string.IsNullOrWhiteSpace(s.DriveOAuthToken) ? null : "[configured]",
+        DriveFolderId = s.DriveFolderId,
+        DriveFileId = s.DriveFileId,
+        PreferKind = s.PreferKind,
+        AssetPattern = s.AssetPattern,
+        DefaultArchitecture = s.DefaultArchitecture,
+        LastSyncedUtc = s.LastSyncedUtc,
+        LastSyncTagOrEtag = s.LastSyncTagOrEtag,
+        LastSyncSummary = s.LastSyncSummary
+    };
+
     private static int HandleGui(string? repoOverride, TextWriter stdout, TextWriter stderr)
     {
         string baseDir = AppContext.BaseDirectory;
@@ -605,6 +840,12 @@ public static class CliRunner
               disable <package|filename|all>
               inspect <file.deb|file.ipa> [--json]
               config show | set [--origin ...] [--label ...] [--desc ...] [--port <n>] [--bind <ip>] [--set-default]
+              status [--json]
+              source add github <owner/repo> [--token <pat>] [--actions] [--prerelease] [--prefer deb|ipa|all] [--pattern <glob>]
+              source add gdrive (--folder <id> | --file <id>) [--api-key <key> | --oauth-token <token>] [--prefer deb|ipa|all]
+              source list [--json]
+              source remove <id|repo|name>
+              sync [id|repo|name] [--json]
               rebuild
               serve [--port <n>] [--bind <ip>] [--no-qr]
               gui

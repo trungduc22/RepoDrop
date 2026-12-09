@@ -3,7 +3,7 @@
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
   </PropertyGroup>
   <ItemGroup>
-    <PackageVersion Include="NativeShellKit.UI" Version="[1.1.6]" />
+    <PackageVersion Include="NativeShellKit.UI" Version="[1.1.4]" />
     <PackageVersion Include="NativeShellKit.Core" Version="[1.1.4]" />
     <PackageVersion Include="Microsoft.WindowsAppSDK.WinUI" Version="[2.7.0]" />
     <PackageVersion Include="Microsoft.WindowsAppSDK.Runtime" Version="[2.7.0]" />

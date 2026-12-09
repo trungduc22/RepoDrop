@@ -1,0 +1,80 @@
+<Page
+    x:Class="RepoDrop.App.Pages.SyncPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Background="Transparent">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <Grid
+            MaxWidth="940"
+            Padding="24,16,24,24"
+            RowSpacing="16">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <!-- Header -->
+            <Grid Grid.Row="0" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="Đồng bộ tự động" Style="{StaticResource SettingsPageTitleStyle}" />
+                    <TextBlock
+                        Text="Tự động kéo gói .deb / .ipa mới nhất từ GitHub Releases, Actions Artifacts và Google Drive API vào kho APT."
+                        Style="{StaticResource SettingsDescriptionStyle}" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="AddEcosystemBtn" Click="OnAddEcosystemClick" />
+                    <Button x:Name="AddGitHubBtn" Click="OnAddGitHubClick" />
+                    <Button x:Name="AddDriveBtn" Click="OnAddDriveClick" />
+                    <Button x:Name="SyncAllBtn" Click="OnSyncAllClick" />
+                </StackPanel>
+            </Grid>
+
+            <InfoBar
+                x:Name="StatusInfoBar"
+                Grid.Row="1"
+                IsOpen="False"
+                IsClosable="True"
+                Severity="Informational" />
+
+            <!-- Sync Progress -->
+            <ProgressBar
+                x:Name="SyncProgressBar"
+                Grid.Row="2"
+                IsIndeterminate="True"
+                Visibility="Collapsed" />
+
+            <!-- Sources List -->
+            <StackPanel Grid.Row="3" Spacing="10">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock
+                        Text="Nguồn đã cấu hình"
+                        Style="{StaticResource SubtitleTextBlockStyle}"
+                        VerticalAlignment="Center" />
+                    <TextBlock
+                        x:Name="SourceCountText"
+                        Grid.Column="1"
+                        Style="{StaticResource SettingsDescriptionStyle}"
+                        VerticalAlignment="Center" />
+                </Grid>
+                <StackPanel x:Name="SourcesPanel" Spacing="8" />
+            </StackPanel>
+
+            <!-- Last Sync Outcomes -->
+            <StackPanel x:Name="ResultsSection" Grid.Row="4" Spacing="10" Visibility="Collapsed">
+                <TextBlock Text="Kết quả đồng bộ gần nhất" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <StackPanel x:Name="ResultsPanel" Spacing="6" />
+            </StackPanel>
+        </Grid>
+    </ScrollViewer>
+</Page>
