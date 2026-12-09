@@ -59,7 +59,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $feed = Join-Path $PWD 'RepoDrop\artifacts\local-feed'
-          New-Item -ItemType Directory -Path $feed -Force | Out-Null
+          $nskFeed = Join-Path $PWD 'NativeShellKit\artifacts\packages'
+          New-Item -ItemType Directory -Path $feed, $nskFeed -Force | Out-Null
 
           foreach ($proj in @(
             'LopitanCore\src\LopitanCore.Abstractions\LopitanCore.Abstractions.csproj',
@@ -69,6 +70,7 @@ jobs:
             dotnet restore $proj
             dotnet pack $proj -c Release --no-restore -o $feed
           }
+          Copy-Item "$feed\*.nupkg" $nskFeed -Force
 
           foreach ($proj in @(
             'NativeShellKit\src\NativeShellKit.Core\NativeShellKit.Core.csproj',
@@ -89,7 +91,7 @@ jobs:
           $dist  = Join-Path $PWD 'artifacts\release'
           New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
 
-          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r win-x64
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r win-x64 -p:PublishAot=true
           dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r win-x64 -p:PublishAot=true --no-restore -o $stage --nologo
 
           dotnet restore src/RepoDrop.App/RepoDrop.App.csproj -r win-x64 -p:Platform=x64
@@ -127,12 +129,13 @@ jobs:
       - name: Publish Universal Native AOT repodrop CLI (osx-arm64 + osx-x64)
         run: |
           set -euo pipefail
-          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-arm64
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-arm64 -p:PublishAot=true
           dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r osx-arm64 -p:PublishAot=true --no-restore -o artifacts/cli-arm64 --nologo
 
-          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-x64
+          dotnet restore src/RepoDrop.Cli/RepoDrop.Cli.csproj -r osx-x64 -p:PublishAot=true
           dotnet publish src/RepoDrop.Cli/RepoDrop.Cli.csproj -c Release -r osx-x64 -p:PublishAot=true --no-restore -o artifacts/cli-x64 --nologo
 
+          ls -la artifacts/cli-arm64 artifacts/cli-x64
           mkdir -p artifacts/cli-universal
           lipo -create artifacts/cli-arm64/repodrop artifacts/cli-x64/repodrop -output artifacts/cli-universal/repodrop
           chmod +x artifacts/cli-universal/repodrop
